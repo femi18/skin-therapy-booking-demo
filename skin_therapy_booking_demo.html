@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Skin Therapy Booking — Demo</title>
+  <meta name="description" content="Skin Therapy Beauty booking calendar demo (client-side preview).">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    .card { border:1px solid #e5e7eb; border-radius:1rem; padding:1rem; }
+    .btn { border-radius:0.75rem; padding:0.5rem 0.75rem; }
+    .btn-primary { background:#000; color:#fff; }
+    .btn-ghost { background:#fff; border:1px solid #e5e7eb; }
+  </style>
+</head>
+<body class="min-h-screen bg-white">
+  <div id="root" class="max-w-5xl mx-auto p-6"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo } = React;
+
+    const BUSINESS = {
+      name: "Skin Therapy Beauty",
+      timezone: "America/Chicago",
+      address: "Chicago, IL",
+      hours: { 0:null, 1:{open:10, close:18}, 2:{open:10, close:18}, 3:{open:10, close:18}, 4:{open:10, close:18}, 5:{open:10, close:18}, 6:{open:10, close:16} },
+      blackoutDates: []
+    };
+
+    const SERVICES = [
+      { id:"brightening-glow-facial", name:"Brightening Glow Facial", description:"Boosts radiance, evens tone, and enhances glow.", durationMins:60, price:129 },
+      { id:"acne-clearing-facial", name:"Acne Clearing Facial", description:"Targets breakouts, calms inflammation, and clears congestion.", durationMins:60, price:139 },
+      { id:"firming-anti-aging", name:"Anti‑Aging Firming Facial", description:"Improves firmness, smooths fine lines, boosts elasticity.", durationMins:75, price:159 },
+      { id:"hydration-soothing", name:"Hydration & Soothing Facial", description:"Restores moisture and calms sensitive skin.", durationMins:45, price:109 },
+    ];
+
+    // Demo blocked bookings (no server calls)
+    const DEMO_BLOCKED = [
+      { date:"2025-08-15", startTime:"13:00", serviceId:"brightening-glow-facial", durationMins:60 },
+      { date:"2025-08-16", startTime:"11:00", serviceId:"acne-clearing-facial", durationMins:60 },
+    ];
+
+    const toISODate = (d) => d.toISOString().slice(0,10);
+    const fmtMoney = (n) => `$${n.toFixed(2)}`;
+    function addMinutes(date, mins){ const d=new Date(date); d.setMinutes(d.getMinutes()+mins); return d; }
+    function isSameDay(a,b){ return a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
+    function inBlackout(date){ return BUSINESS.blackoutDates.includes(toISODate(date)); }
+    function isClosed(date){ const h = BUSINESS.hours[date.getDay()]; return !h; }
+
+    function* timeSlotsForDay(date, serviceMins){
+      const hours = BUSINESS.hours[date.getDay()]; if(!hours) return;
+      const start=new Date(date); start.setHours(hours.open,0,0,0);
+      const end=new Date(date); end.setHours(hours.close,0,0,0);
+      let cur=start;
+      while(addMinutes(cur, serviceMins) <= end){
+        const hh = String(cur.getHours()).padStart(2,'0');
+        const mm = String(cur.getMinutes()).padStart(2,'0');
+        yield `${hh}:${mm}`;
+        cur = addMinutes(cur, 15);
+      }
+    }
+
+    function Stepper({step}){
+      const labels = ["Service","Date","Time","Details","Confirm"];
+      return (
+        <div className="flex items-center justify-center gap-3 mb-6">
+          {labels.map((label,i)=>(
+            <div key={label} className="flex items-center">
+              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold ${i<=step?'bg-black text-white':'bg-gray-200 text-gray-500'}`}>{i+1}</div>
+              <span className={`ml-2 mr-3 text-sm ${i<=step?'text-black':'text-gray-500'}`}>{label}</span>
+              {i<labels.length-1 && <div className="w-6 h-px bg-gray-300" />}
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    function MonthSelector({ monthDate, setMonthDate }){
+      const monthName = monthDate.toLocaleDateString(undefined,{month:'long', year:'numeric'});
+      return (
+        <div className="flex items-center justify-between mb-3">
+          <button onClick={()=>setMonthDate(new Date(monthDate.getFullYear(), monthDate.getMonth()-1, 1))} className="btn btn-ghost" aria-label="Previous month">◀</button>
+          <div className="font-medium flex items-center gap-2">📅 {monthName}</div>
+          <button onClick={()=>setMonthDate(new Date(monthDate.getFullYear(), monthDate.getMonth()+1, 1))} className="btn btn-ghost" aria-label="Next month">▶</button>
+        </div>
+      );
+    }
+
+    function CalendarGrid({ selectedDate, onSelectDate, monthDate }){
+      const start = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
+      const end = new Date(monthDate.getFullYear(), monthDate.getMonth()+1, 0);
+      const startOffset = (start.getDay()+7)%7;
+      const days = [];
+      for(let i=0;i<startOffset;i++) days.push(null);
+      for(let d=1; d<=end.getDate(); d++) days.push(new Date(monthDate.getFullYear(), monthDate.getMonth(), d));
+      return (
+        <div className="grid grid-cols-7 gap-1">
+          {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map((d)=> <div key={d} className="text-xs text-gray-500 text-center py-1">{d}</div>)}
+          {days.map((d,i)=>{
+            if(!d) return <div key={i} className="h-10" />;
+            const isPast = d < new Date(new Date().toDateString());
+            const closed = isClosed(d) || inBlackout(d);
+            const isSelected = selectedDate && isSameDay(d, selectedDate);
+            return (
+              <button key={i} onClick={()=>!isPast && !closed && onSelectDate(d)}
+                className={`h-10 rounded-lg text-sm flex items-center justify-center border ${
+                  isSelected? 'bg-black text-white border-black' :
+                  closed? 'bg-gray-100 text-gray-400 border-gray-200' :
+                  isPast? 'bg-gray-50 text-gray-300 border-gray-100' : 'hover:bg-gray-100 border-gray-200'}`}
+                disabled={isPast || closed} aria-disabled={isPast || closed}>{d.getDate()}</button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    function pad(n){return String(n).padStart(2,'0');}
+    function formatICSDate(d){return d.getUTCFullYear()+pad(d.getUTCMonth()+1)+pad(d.getUTCDate())+'T'+pad(d.getUTCHours())+pad(d.getUTCMinutes())+pad(d.getUTCSeconds())+'Z';}
+    function escapeICS(text){return text.replace(/[\\;,\\n]/g,(m)=>({ "\\\\":"\\\\\\\\",";":"\\\\;",",":"\\\\,", "\\n":"\\\\n"}[m]));}
+    function generateICS({ title, description, location, start, end }){
+      const uid = Date.now()+'@skintherapybeauty.com';
+      return `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Skin Therapy Beauty//Booking//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+BEGIN:VEVENT
+UID:${uid}
+DTSTAMP:${formatICSDate(new Date())}
+SUMMARY:${escapeICS(title)}
+DESCRIPTION:${escapeICS(description)}
+LOCATION:${escapeICS(location)}
+DTSTART:${formatICSDate(start)}
+DTEND:${formatICSDate(end)}
+END:VEVENT
+END:VCALENDAR`;
+    }
+    function downloadFile(filename, content, mime){
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+      document.body.removeChild(a); URL.revokeObjectURL(url);
+    }
+
+    function BookingCalendar(){
+      const [step, setStep] = useState(0);
+      const [serviceId, setServiceId] = useState(SERVICES[0].id);
+      const service = useMemo(()=>SERVICES.find(s=>s.id===serviceId), [serviceId]);
+      const today = new Date();
+      const [monthDate, setMonthDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+      const [date, setDate] = useState(null);
+      const [time, setTime] = useState(null);
+      const [customer, setCustomer] = useState({ name:'', email:'', phone:'', notes:'' });
+      const dateISO = date ? toISODate(date) : null;
+
+      const slots = useMemo(()=>{
+        if(!date) return [];
+        const arr = Array.from(timeSlotsForDay(date, service.durationMins));
+        const blockedSet = new Set(DEMO_BLOCKED.filter(b => b.date===dateISO && b.serviceId===service.id).map(b=>b.startTime));
+        return arr.map(t => ({ t, booked: blockedSet.has(t) }));
+      }, [date, service, dateISO]);
+
+      function onSubmit(){
+        if(!service || !date || !time || !customer.name || !customer.email) return;
+        const start = new Date(`${dateISO}T${time}:00`);
+        const end = addMinutes(start, service.durationMins);
+        const ics = generateICS({
+          title: `${BUSINESS.name} — ${service.name}`,
+          description: `${service.description}\nBooked for ${customer.name}.`,
+          location: BUSINESS.address,
+          start, end
+        });
+        downloadFile(`${service.name.replace(/[^a-z0-9]+/gi,"-")}-${dateISO}-${time}.ics`, ics, "text/calendar");
+        setStep(4);
+      }
+
+      return (
+        <div className="max-w-3xl mx-auto p-6">
+          <h1 className="text-2xl font-semibold mb-2">Book a Service</h1>
+          <p className="text-gray-600 mb-6">Choose a service, pick a time, and confirm your details. You’ll also get an optional calendar file.</p>
+
+          <Stepper step={step} />
+
+          {step === 0 && (
+            <div className="grid gap-3">
+              {SERVICES.map((s) => (
+                <label key={s.id} className={`card cursor-pointer hover:shadow-sm transition ${serviceId === s.id ? "border-black" : "border-gray-200"}`}>
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <div className="text-base font-medium">{s.name}</div>
+                      <div className="text-sm text-gray-600">{s.description}</div>
+                      <div className="mt-1 text-sm text-gray-500">⏱ {s.durationMins} min • ${s.price}</div>
+                    </div>
+                    <input type="radio" name="service" className="mt-1" checked={serviceId === s.id} onChange={() => setServiceId(s.id)} />
+                  </div>
+                </label>
+              ))}
+              <div className="flex justify-end mt-2">
+                <button onClick={() => setStep(1)} className="btn btn-primary">Continue</button>
+              </div>
+            </div>
+          )}
+
+          {step === 1 && (
+            <div>
+              <MonthSelector monthDate={monthDate} setMonthDate={setMonthDate} />
+              <CalendarGrid selectedDate={date} onSelectDate={(d)=>{setDate(d); setTime(null);}} monthDate={monthDate} />
+              <div className="flex justify-between mt-4">
+                <button onClick={() => setStep(0)} className="btn btn-ghost">Back</button>
+                <button onClick={() => date && setStep(2)} disabled={!date} className={`btn ${date ? "btn-primary" : "bg-gray-200 text-gray-500 cursor-not-allowed"}`}>Continue</button>
+              </div>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div>
+              <div className="mb-2 font-medium">Available times on {date && date.toLocaleDateString()}</div>
+              <div className="flex flex-wrap gap-2">
+                {slots.length === 0 && (<div className="text-sm text-gray-500">No times available for this day.</div>)}
+                {slots.map(({ t, booked }) => (
+                  <button key={t} onClick={() => !booked && setTime(t)} disabled={booked}
+                    className={`px-3 py-2 rounded-lg border text-sm ${booked ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed" : time === t ? "bg-black text-white border-black" : "hover:bg-gray-100 border-gray-200"}`}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+              <div className="flex justify-between mt-4">
+                <button onClick={() => setStep(1)} className="btn btn-ghost">Back</button>
+                <button onClick={() => time && setStep(3)} disabled={!time} className={`btn ${time ? "btn-primary" : "bg-gray-200 text-gray-500 cursor-not-allowed"}`}>Continue</button>
+              </div>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="grid gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-sm text-gray-600">Full name</label>
+                  <input className="w-full mt-1 px-3 py-2 rounded-xl border" value={customer.name} onChange={(e)=>setCustomer({...customer, name:e.target.value})} placeholder="Jane Doe" />
+                </div>
+                <div>
+                  <label className="text-sm text-gray-600">Email</label>
+                  <input className="w-full mt-1 px-3 py-2 rounded-xl border" value={customer.email} onChange={(e)=>setCustomer({...customer, email:e.target.value})} placeholder="jane@example.com" />
+                </div>
+                <div>
+                  <label className="text-sm text-gray-600">Phone (optional)</label>
+                  <input className="w-full mt-1 px-3 py-2 rounded-xl border" value={customer.phone} onChange={(e)=>setCustomer({...customer, phone:e.target.value})} placeholder="(312) 555‑0123" />
+                </div>
+                <div>
+                  <label className="text-sm text-gray-600">Notes (optional)</label>
+                  <input className="w-full mt-1 px-3 py-2 rounded-xl border" value={customer.notes} onChange={(e)=>setCustomer({...customer, notes:e.target.value})} placeholder="Allergies, preferences, etc." />
+                </div>
+              </div>
+              <div className="bg-gray-50 rounded-2xl p-4 text-sm">
+                <div className="font-medium mb-1">Summary</div>
+                <div>{service.name} — {service.durationMins} min — {fmtMoney(service.price)}</div>
+                <div>{date?.toLocaleDateString()} at {time}</div>
+              </div>
+              <div className="flex justify-between mt-2">
+                <button onClick={() => setStep(2)} className="btn btn-ghost">Back</button>
+                <button onClick={onSubmit} disabled={!customer.name || !customer.email} className={`btn ${customer.name && customer.email ? "btn-primary" : "bg-gray-200 text-gray-500 cursor-not-allowed"}`}>Confirm Booking</button>
+              </div>
+            </div>
+          )}
+
+          {step === 4 && (
+            <div className="text-center py-16">
+              <div className="text-4xl mb-3">✅</div>
+              <h2 className="text-xl font-semibold mb-1">Booking created (demo)</h2>
+              <p className="text-gray-600">A calendar (.ics) file was downloaded. In production, bookings will be saved to WordPress and emails sent automatically.</p>
+              <div className="mt-6"><button onClick={()=>{ setStep(0); setDate(null); setTime(null); }} className="btn btn-ghost">Book another</button></div>
+            </div>
+          )}
+
+        </div>
+      );
+    }
+
+    function App(){
+      return (
+        <div className="min-h-screen bg-white text-gray-900">
+          <header className="max-w-5xl mx-auto pt-8 px-6">
+            <h1 className="text-3xl font-bold">Skin Therapy Beauty — Booking Calendar (Demo)</h1>
+            <p className="text-gray-600">This is a client-side preview. No server calls.</p>
+          </header>
+          <main className="max-w-5xl mx-auto px-6 pb-10">
+            <BookingCalendar />
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
